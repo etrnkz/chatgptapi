@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import json
 import random
+import re
 import time
 import uuid
 from typing import Any, List, Optional
@@ -90,8 +91,8 @@ def solve_pow(
 
     Returns the proof token (``gAAAAAB<base64>~S``) or ``None`` on failure.
     """
-    if not difficulty:
-        raise ValueError("Invalid empty difficulty")
+    if not isinstance(difficulty, str) or not re.fullmatch(r"[0-9a-f]{1,8}", difficulty):
+        raise ValueError(f"Invalid difficulty: {difficulty!r}")
     if len(config) < 10:
         raise ValueError("config must contain at least 10 elements")
 

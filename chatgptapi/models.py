@@ -6,6 +6,15 @@ from dataclasses import dataclass, field
 from typing import Any, List, Optional
 
 
+def _safe_int(value: Any, default: Optional[int] = None) -> Optional[int]:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (ValueError, TypeError):
+        return default
+
+
 @dataclass
 class ChatRequirement:
     """Challenge requirements returned by /backend-api/sentinel/chat-requirements."""
@@ -38,9 +47,10 @@ class ModelVersion:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ModelVersion:
+        raw_presets = data.get("intelligence_presets")
         return cls(
             slug=str(data.get("slug") or ""),
-            intelligence_presets=[str(p) for p in (data.get("intelligence_presets") or [])],
+            intelligence_presets=[str(p) for p in raw_presets] if isinstance(raw_presets, list) else [],
         )
 
 
@@ -53,10 +63,13 @@ class ModelCatalogResponse:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ModelCatalogResponse:
-        models_data = data.get("models") or []
+        models_data = data.get("models")
+        raw_default = data.get("default_model_slug")
         return cls(
-            default_model_slug=str(data.get("default_model_slug") or ""),
-            models=[ModelVersion.from_dict(m) for m in models_data if isinstance(m, dict)],
+            default_model_slug=str(raw_default) if raw_default is not None else None,
+            models=[ModelVersion.from_dict(m) for m in models_data if isinstance(m, dict)]
+            if isinstance(models_data, list)
+            else [],
         )
 
 
@@ -69,9 +82,10 @@ class MessagePart:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> MessagePart:
+        raw_parts = data.get("parts")
         return cls(
             content_type=str(data.get("content_type") or "text"),
-            parts=list(data.get("parts") or []),
+            parts=list(raw_parts) if isinstance(raw_parts, list) else [],
         )
 
     def text_content(self) -> str:
@@ -91,8 +105,10 @@ class Message:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Message:
-        parts_data = data.get("content", {}) or {}
-        parts_list = parts_data.get("parts") or []
+        raw_content = data.get("content")
+        parts_data = raw_content if isinstance(raw_content, dict) else {}
+        raw_parts = parts_data.get("parts")
+        parts_list = raw_parts if isinstance(raw_parts, list) else []
         parts = [MessagePart(content_type=str(parts_data.get("content_type") or "text"), parts=parts_list)]
 
         author_raw = data.get("author")
@@ -139,11 +155,11 @@ class Conversation:
                         messages.append(Message.from_dict(msg_data))
 
         return cls(
-            id=str(data.get("id") or ""),
+            id=str(data["id"]) if data.get("id") is not None else None,
             title=str(data.get("title") or ""),
-            create_time=str(data.get("create_time") or ""),
-            update_time=str(data.get("update_time") or ""),
-            current_node=str(data.get("current_node") or ""),
+            create_time=str(data["create_time"]) if data.get("create_time") is not None else None,
+            update_time=str(data["update_time"]) if data.get("update_time") is not None else None,
+            current_node=str(data["current_node"]) if data.get("current_node") is not None else None,
             messages=messages,
         )
 
@@ -159,14 +175,14 @@ class ConversationsListResponse:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ConversationsListResponse:
-        items_data = data.get("items") or []
-        raw_limit = data.get("limit")
-        raw_total = data.get("total")
+        items_data = data.get("items")
         return cls(
-            items=[Conversation.from_dict(item) for item in items_data if isinstance(item, dict)],
-            offset=int(data.get("offset") or 0),
-            limit=28 if raw_limit is None else int(raw_limit),
-            total=int(raw_total) if raw_total is not None else None,
+            items=[Conversation.from_dict(item) for item in items_data if isinstance(item, dict)]
+            if isinstance(items_data, list)
+            else [],
+            offset=_safe_int(data.get("offset"), 0) or 0,
+            limit=_safe_int(data.get("limit"), 28) if data.get("limit") is not None else 28,
+            total=_safe_int(data.get("total"), None),
         )
 
 
@@ -217,9 +233,12 @@ class StreamDelta:
         data = event.data
 
         if event.event == "message":
-            msg = data.get("message") or {}
-            content = msg.get("content") or {}
-            parts = content.get("parts") or []
+            raw_msg = data.get("message")
+            msg = raw_msg if isinstance(raw_msg, dict) else {}
+            raw_content = msg.get("content")
+            content = raw_content if isinstance(raw_content, dict) else {}
+            raw_parts = content.get("parts")
+            parts = raw_parts if isinstance(raw_parts, list) else []
 
             text = ""
             if parts:

@@ -68,7 +68,7 @@ def extract_text(
                 content = msg.get("content")
                 role = author.get("role") if isinstance(author, dict) else None
                 parts = content.get("parts") if isinstance(content, dict) else None
-                if role == "assistant" and not d.get("o") and not d.get("p"):
+                if role == "assistant" and d.get("o") in (None, "add") and not d.get("p"):
                     chunk = _parts_text(parts)
                     if chunk:
                         text_parts.append(chunk)
@@ -88,9 +88,6 @@ def extract_text(
                     and isinstance(op.get("v"), str)
                 ):
                     text_parts.append(op["v"])
-
-        if isinstance(v, str) and v and not d.get("o") and not d.get("type"):
-            text_parts.append(v)
 
     text = "".join(text_parts)
     return (text.strip() if strip else text), conversation_id, message_id

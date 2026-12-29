@@ -253,3 +253,76 @@ def test_models_handle_null_and_non_dict_fields():
     lst = ConversationsListResponse.from_dict({"items": [], "limit": 0, "total": 5})
     assert lst.limit == 0
     assert lst.total == 5
+
+    # Round 2 regressions
+    assert ConversationsListResponse.from_dict({"limit": "bad", "total": "bad"}).limit == 28
+    assert Message.from_dict({"content": "plain string"}).text_content() == ""
+    assert Message.from_dict({"content": {"parts": "oops"}}).content[0].parts == []
+    assert StreamDelta.from_event(StreamEvent("message", {"message": {"content": {"parts": 123}}})) is None
+    assert StreamDelta.from_event(StreamEvent("message", {"message": {"content": {"parts": "abc"}}})) is None
+
+
+def test_sse_ignores_bare_status_and_accepts_add_buffered():
+    assert extract_text([{"v": "finished_successfully"}])[0] == ""
+    text, conv_id, msg_id = extract_text([
+        {
+            "o": "add",
+            "v": {
+                "conversation_id": "c2",
+                "message": {"id": "m2", "author": {"role": "assistant"}, "content": {"parts": ["OK"]}},
+            },
+        }
+    ])
+    assert (text, conv_id, msg_id) == ("OK", "c2", "m2")
+
+
+def test_solve_pow_rejects_bad_difficulty():
+    import pytest
+
+    cfg = build_config()
+    for bad in ("", "zzz", "0F", "123456789"):
+        with pytest.raises(ValueError, match="difficulty"):
+            solve_pow("0.1", bad, cfg)
+
+
+def test_client_optional_pow_and_single_init():
+    import asyncio
+    import httpx
+    from chatgptapi import ChatGPTClient
+
+    init_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal init_calls
+        if request.url.path == "/":
+            init_calls += 1
+            return httpx.Response(200, text="<html></html>")
+        if request.url.path.endswith("/sentinel/chat-requirements"):
+            return httpx.Response(200, json={"token": "tok", "proofofwork": {"required": False}})
+        if request.url.path.endswith("/conversation/prepare"):
+            return httpx.Response(200, json={"status": "ok", "conduit_token": "cond"})
+        if request.url.path.endswith("/f/conversation"):
+            return httpx.Response(
+                200,
+                text='data: {"o":"append","p":"/message/content/parts/0","v":"hi"}',
+                headers={"content-type": "text/event-stream"},
+            )
+        return httpx.Response(404)
+
+    async def _run():
+        async with ChatGPTClient(transport=httpx.MockTransport(handler)) as client:
+            r1 = await client.ask("one")
+            r2 = await client.ask("two")
+            return r1.response_text, r2.response_text
+
+    assert asyncio.run(_run()) == ("hi", "hi")
+    assert init_calls == 1
+
+
+def test_absorb_cookies_drops_empty_keys():
+    import httpx
+    from chatgptapi import ChatGPTClient
+
+    c = ChatGPTClient(cookies="a=1;;=;b=2")
+    c._absorb_cookies(httpx.Response(200, headers=[("set-cookie", "c=3; Path=/")]))
+    assert c._cookie_jar == "a=1; b=2; c=3"

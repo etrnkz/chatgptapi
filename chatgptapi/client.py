@@ -39,6 +39,7 @@ class ChatGPTClient:
         timeout: float = 60.0,
         model: str = "auto",
         cookies: Optional[str] = None,
+        transport: Optional[httpx.AsyncBaseTransport] = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.access_token = access_token
@@ -49,12 +50,14 @@ class ChatGPTClient:
         self.proof_of_work: Dict[str, Any] = {}
         self.turnstile_dx: Optional[str] = None
         self._config: Optional[list[Any]] = None
+        self._initialized = False
         self._cookie_jar = cookies or ""
 
         self._client = httpx.AsyncClient(
             headers=dict(DEFAULT_HEADERS),
             timeout=httpx.Timeout(timeout),
             follow_redirects=True,
+            transport=transport,
         )
 
     # ------------------------------------------------------------------
@@ -93,12 +96,16 @@ class ChatGPTClient:
             part = part.strip()
             if "=" in part:
                 k, v = part.split("=", 1)
-                jar[k.strip()] = v.strip()
+                k = k.strip()
+                if k:
+                    jar[k] = v.strip()
         for raw in response.headers.get_list("set-cookie"):
             first = raw.split(";", 1)[0]
             if "=" in first:
                 k, v = first.split("=", 1)
-                jar[k.strip()] = v.strip()
+                k = k.strip()
+                if k:
+                    jar[k] = v.strip()
         self._cookie_jar = "; ".join(f"{k}={v}" for k, v in jar.items())
 
     def _request_headers(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
@@ -148,6 +155,7 @@ class ChatGPTClient:
             if cm:
                 self.device_id = cm.group(1)
 
+        self._initialized = True
         return self.build_id or ""
 
     # ------------------------------------------------------------------
@@ -167,10 +175,14 @@ class ChatGPTClient:
         resp.raise_for_status()
         self._absorb_cookies(resp)
         data = resp.json()
+        if not isinstance(data, dict):
+            raise RuntimeError(f"Unexpected sentinel response: {type(data).__name__}")
 
-        self.sentinel_token = data.get("token")
-        self.proof_of_work = data.get("proofofwork") or {}
-        self.turnstile_dx = (data.get("turnstile") or {}).get("dx")
+        self.sentinel_token = data.get("token") if isinstance(data.get("token"), str) else None
+        pow_obj = data.get("proofofwork")
+        self.proof_of_work = pow_obj if isinstance(pow_obj, dict) else {}
+        turnstile = data.get("turnstile")
+        self.turnstile_dx = turnstile.get("dx") if isinstance(turnstile, dict) else None
         self._config = config
         return data
 
@@ -263,7 +275,7 @@ class ChatGPTClient:
         if not isinstance(message, str) or not message.strip():
             raise ValueError("message must be a non-empty string")
 
-        if not self.build_id:
+        if not self._initialized:
             await self.init()
 
         await self.get_chat_requirements()
@@ -277,27 +289,28 @@ class ChatGPTClient:
         config[3] = random.random()
         config[9] = round(random.random() * 600) + 1400
 
-        seed = self.proof_of_work.get("seed")
-        difficulty = self.proof_of_work.get("difficulty")
-        if not seed or not difficulty:
-            raise RuntimeError("Proof-of-work requirements missing from sentinel response")
-
-        proof = solve_pow(seed, difficulty, config)
-        if not proof:
-            raise RuntimeError("Proof-of-work solve failed")
+        proof: Optional[str] = None
+        if self.proof_of_work.get("required", True):
+            seed = self.proof_of_work.get("seed")
+            difficulty = self.proof_of_work.get("difficulty")
+            if not seed or not difficulty:
+                raise RuntimeError("Proof-of-work requirements missing from sentinel response")
+            proof = solve_pow(seed, difficulty, config)
+            if not proof:
+                raise RuntimeError("Proof-of-work solve failed")
 
         t1 = round(random.random() * 3000) + 6000
         t2 = t1 + round(random.random() * 1200)
 
-        headers = self._request_headers(
-            {
-                "content-type": "application/json",
-                "oai-echo-logs": f"0,{t1},1,{t2}",
-                "openai-sentinel-chat-requirements-token": self.sentinel_token or "",
-                "openai-sentinel-proof-token": proof,
-                "x-conduit-token": conduit,
-            }
-        )
+        extra_headers = {
+            "content-type": "application/json",
+            "oai-echo-logs": f"0,{t1},1,{t2}",
+            "openai-sentinel-chat-requirements-token": self.sentinel_token or "",
+            "x-conduit-token": conduit,
+        }
+        if proof:
+            extra_headers["openai-sentinel-proof-token"] = proof
+        headers = self._request_headers(extra_headers)
 
         body = self._conversation_body(
             message,
@@ -306,6 +319,7 @@ class ChatGPTClient:
         )
 
         buffer = ""
+        pending_cr = False
         async with self._client.stream(
             "POST",
             self._abs(f"{self._prefix()}/f/conversation"),
@@ -314,6 +328,12 @@ class ChatGPTClient:
         ) as response:
             response.raise_for_status()
             async for chunk in response.aiter_text():
+                if pending_cr:
+                    chunk = "\r" + chunk
+                    pending_cr = False
+                if chunk.endswith("\r"):
+                    pending_cr = True
+                    chunk = chunk[:-1]
                 buffer += chunk.replace("\r\n", "\n").replace("\r", "\n")
                 while "\n\n" in buffer:
                     block, buffer = buffer.split("\n\n", 1)
@@ -328,6 +348,8 @@ class ChatGPTClient:
                             parent_message_id=parent_message_id,
                             conversation_id=conv_id,
                         )
+            if pending_cr:
+                buffer += "\n"
             if buffer.strip():
                 events = parse_sse_payload(buffer)
                 if events:
