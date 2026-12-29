@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "chatgptapi"
+version = "0.2.0"
+description = "Reverse-engineered Python client for the ChatGPT API (anonymous, no login required)"
+readme = "README.md"
+requires-python = ">=3.8"
+license = "MIT"
+authors = [
+    { name = "Alexus Dev" },
+]
+keywords = ["chatgpt", "openai", "android-api", "sse", "streaming", "api-client"]
+dependencies = [
+    "httpx>=0.24.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-asyncio>=0.21.0",
+]
+
+[project.urls]
+Homepage = "https://chat.openai.com"
+Repository = "https://github.com/etrnkz/chatgptapi"
+Issues = "https://github.com/etrnkz/chatgptapi/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["chatgptapi"]
