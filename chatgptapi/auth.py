@@ -11,7 +11,6 @@ from typing import Optional
 import httpx
 
 FIREBASE_AUTH_BASE = "https://identitytoolkit.googleapis.com/v1"
-FIREBASE_API_KEY = os.getenv("CHATGPT_FIREBASE_API_KEY", "")
 
 TOKEN_CACHE_FILE = Path.home() / ".chatgpt_token.json"
 
@@ -19,9 +18,9 @@ TOKEN_CACHE_FILE = Path.home() / ".chatgpt_token.json"
 class ChatGPTAuth:
     """Handles Firebase Auth login and token caching for ChatGPT Android API."""
 
-    def __init__(self, api_key: Optional[str] = None, cache_file: Path = TOKEN_CACHE_FILE) -> None:
+    def __init__(self, api_key: Optional[str] = None, cache_file: Path | str = TOKEN_CACHE_FILE) -> None:
         self.api_key = os.getenv("CHATGPT_FIREBASE_API_KEY", "") if api_key is None else api_key
-        self.cache_file = cache_file
+        self.cache_file = Path(cache_file)
 
     def get_cached_token(self) -> Optional[str]:
         """Return cached ID token if still valid."""

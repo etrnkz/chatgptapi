@@ -326,3 +326,37 @@ def test_absorb_cookies_drops_empty_keys():
     c = ChatGPTClient(cookies="a=1;;=;b=2")
     c._absorb_cookies(httpx.Response(200, headers=[("set-cookie", "c=3; Path=/")]))
     assert c._cookie_jar == "a=1; b=2; c=3"
+
+
+def test_round3_guards():
+    import asyncio
+    import httpx
+    import pytest
+    from chatgptapi import ChatGPTClient
+    from chatgptapi.auth import ChatGPTAuth
+    from chatgptapi.models import StreamDelta, StreamEvent
+
+    with pytest.raises(ValueError, match="seed"):
+        solve_pow(123, "f", build_config())
+
+    auth = ChatGPTAuth(api_key="k", cache_file="nonexistent_token_cache.json")
+    assert auth.get_cached_token() is None
+
+    delta = StreamDelta.from_event(StreamEvent("message", {"message": {"content": {"parts": ["hi"]}}}))
+    assert delta is not None and delta.message_id is None and delta.conversation_id is None
+
+    def bad_conduit_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/":
+            return httpx.Response(200, text="<html></html>", headers=[("set-cookie", "fake_oai-did=BAD")])
+        if req.url.path.endswith("/conversation/prepare"):
+            return httpx.Response(200, json=["not-a-dict"])
+        return httpx.Response(404)
+
+    async def _run():
+        async with ChatGPTClient(device_id="orig", transport=httpx.MockTransport(bad_conduit_handler)) as c:
+            await c.init()
+            assert c.device_id == "orig"
+            with pytest.raises(RuntimeError, match="Conduit token failed"):
+                await c.get_conduit_token()
+
+    asyncio.run(_run())

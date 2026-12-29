@@ -24,7 +24,7 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://chatgpt.com"
+Homepage = "https://github.com/etrnkz/chatgptapi"
 Repository = "https://github.com/etrnkz/chatgptapi"
 Issues = "https://github.com/etrnkz/chatgptapi/issues"
 

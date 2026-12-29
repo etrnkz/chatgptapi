@@ -254,16 +254,16 @@ class StreamDelta:
             if text:
                 return cls(
                     text=text,
-                    message_id=str(msg.get("id") or ""),
-                    parent_message_id=str(msg.get("parent_message_id") or ""),
-                    conversation_id=str(data.get("conversation_id") or ""),
+                    message_id=str(msg["id"]) if msg.get("id") is not None else None,
+                    parent_message_id=str(msg["parent_message_id"]) if msg.get("parent_message_id") is not None else None,
+                    conversation_id=str(data["conversation_id"]) if data.get("conversation_id") is not None else None,
                     is_final=False,
                 )
 
         elif event.event == "done":
             return cls(
                 text="",
-                conversation_id=str(data.get("conversation_id") or ""),
+                conversation_id=str(data["conversation_id"]) if data.get("conversation_id") is not None else None,
                 is_final=True,
             )
 

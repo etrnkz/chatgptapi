@@ -151,7 +151,7 @@ class ChatGPTClient:
                 self.device_id = cm.group(1)
                 break
         else:
-            cm = re.search(r"oai-did=([^;]+)", self._cookie_jar)
+            cm = re.search(r"(?:^|;\s*)oai-did=([^;]+)", self._cookie_jar)
             if cm:
                 self.device_id = cm.group(1)
 
@@ -214,7 +214,7 @@ class ChatGPTClient:
         )
         resp.raise_for_status()
         data = resp.json()
-        if data.get("status") != "ok" or not data.get("conduit_token"):
+        if not isinstance(data, dict) or data.get("status") != "ok" or not data.get("conduit_token"):
             raise RuntimeError(f"Conduit token failed: {data}")
         return data["conduit_token"]
 
@@ -290,7 +290,7 @@ class ChatGPTClient:
         config[9] = round(random.random() * 600) + 1400
 
         proof: Optional[str] = None
-        if self.proof_of_work.get("required", True):
+        if self.proof_of_work.get("required") is True:
             seed = self.proof_of_work.get("seed")
             difficulty = self.proof_of_work.get("difficulty")
             if not seed or not difficulty:
@@ -427,11 +427,14 @@ class ChatGPTSyncClient:
             conversation_id=conversation_id,
             parent_message_id=parent_message_id,
         ).__aiter__()
-        while True:
-            try:
-                yield self._loop.run_until_complete(ait.__anext__())
-            except StopAsyncIteration:
-                break
+        try:
+            while True:
+                try:
+                    yield self._loop.run_until_complete(ait.__anext__())
+                except StopAsyncIteration:
+                    break
+        finally:
+            self._loop.run_until_complete(ait.aclose())
 
     def ask(
         self,

@@ -14,6 +14,7 @@
 | `timeout` | `60.0` | Request timeout in seconds |
 | `model` | `"auto"` | Model slug |
 | `cookies` | `None` | Raw `Cookie` header string |
+| `transport` | `None` | Optional `httpx.AsyncBaseTransport` (useful for testing/proxies) |
 
 Methods:
 - `await init() -> str` — fetch `buildId` and `oai-did` cookie

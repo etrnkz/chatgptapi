@@ -91,6 +91,8 @@ def solve_pow(
 
     Returns the proof token (``gAAAAAB<base64>~S``) or ``None`` on failure.
     """
+    if not isinstance(seed, str):
+        raise ValueError(f"Invalid seed: expected str, got {type(seed).__name__}")
     if not isinstance(difficulty, str) or not re.fullmatch(r"[0-9a-f]{1,8}", difficulty):
         raise ValueError(f"Invalid difficulty: {difficulty!r}")
     if len(config) < 10:
