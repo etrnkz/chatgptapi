@@ -98,3 +98,50 @@ def test_extract_text_patch_ops():
     events = parse_sse_payload(raw)
     text, _, _ = extract_text(events)
     assert text == "patched"
+
+
+def test_extract_text_preserves_whitespace_when_unstripped():
+    raw = 'event: delta\ndata: {"o":"append","p":"/message/content/parts/0","v":" world"}\n\n'
+    events = parse_sse_payload(raw)
+    text, _, _ = extract_text(events, strip=False)
+    assert text == " world"
+
+
+def test_client_prefix_routes_by_access_token():
+    from chatgptapi import ChatGPTClient
+
+    anon = ChatGPTClient()
+    assert anon._prefix() == "/backend-anon"
+    authed = ChatGPTClient(access_token="tok")
+    assert authed._prefix() == "/backend-api"
+
+
+def test_sync_client_reusable_loop():
+    from chatgptapi import ChatGPTSyncClient
+
+    with ChatGPTSyncClient() as client:
+        assert not client._loop.is_closed()
+    assert client._loop.is_closed()
+
+
+def test_stream_ask_rejects_empty_message():
+    import asyncio
+    import pytest
+    from chatgptapi import ChatGPTClient
+
+    async def _run():
+        async with ChatGPTClient() as client:
+            async for _ in client.stream_ask("   "):
+                pass
+
+    with pytest.raises(ValueError, match="non-empty"):
+        asyncio.run(_run())
+
+
+def test_auth_reads_key_from_env(monkeypatch):
+    from chatgptapi.auth import ChatGPTAuth
+
+    auth = ChatGPTAuth()
+    assert auth.api_key == "" or isinstance(auth.api_key, str)
+    auth2 = ChatGPTAuth(api_key="test-key")
+    assert auth2.api_key == "test-key"

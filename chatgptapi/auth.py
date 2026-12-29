@@ -11,7 +11,7 @@ from typing import Optional
 import httpx
 
 FIREBASE_AUTH_BASE = "https://identitytoolkit.googleapis.com/v1"
-FIREBASE_API_KEY = "AIzaSyDAFMQGdPzWzOP_jrFdDAPzMnHx9fQWtWo"
+FIREBASE_API_KEY = os.getenv("CHATGPT_FIREBASE_API_KEY", "")
 
 TOKEN_CACHE_FILE = Path.home() / ".chatgpt_token.json"
 

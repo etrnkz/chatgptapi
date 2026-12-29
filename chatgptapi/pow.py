@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import base64
 import json
+import random
 import time
+import uuid
 from typing import Any, List, Optional
 
 # Prefix used for the "proof of work" payload (as opposed to the "vm" payload).
@@ -47,10 +49,7 @@ def build_config(
     user_agent: str = _UA,
     nonce: Optional[float] = None,
 ) -> List[Any]:
-    """Build the 17-element sentinel config array used by the client."""
-    import random
-    import uuid
-
+    """Build the 18-element sentinel config array used by the client."""
     now = time.time()
     return [
         4880,

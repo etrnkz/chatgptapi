@@ -12,26 +12,20 @@ The flow below is a verified port of the working Node.js client
 
 from __future__ import annotations
 
+import asyncio
 import json
-import logging
 import random
 import re
 import time
 import uuid
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, Iterator, Optional
 
 import httpx
 
-from .constants import (
-    ANON_BASE_URL,
-    DEFAULT_HEADERS,
-    UA_POOL,
-)
+from .constants import ANON_BASE_URL, DEFAULT_HEADERS
 from .models import ChatResult, StreamDelta
 from .pow import PREFIX_VM, build_config, encode_config, solve_pow
 from .sse import extract_text, parse_sse_payload
-
-logger = logging.getLogger("chatgptapi")
 
 
 class ChatGPTClient:
@@ -86,6 +80,9 @@ class ChatGPTClient:
 
     def _abs(self, path: str) -> str:
         return f"{self.base_url}{path}"
+
+    def _prefix(self) -> str:
+        return "/backend-api" if self.access_token else "/backend-anon"
 
     def _cookie_header(self) -> Optional[str]:
         if not self._cookie_jar:
@@ -165,7 +162,7 @@ class ChatGPTClient:
         p_value = encode_config(config, PREFIX_VM)
 
         resp = await self._client.post(
-            self._abs("/backend-anon/sentinel/chat-requirements"),
+            self._abs(f"{self._prefix()}/sentinel/chat-requirements"),
             content=json.dumps({"p": p_value}).encode("utf-8"),
             headers=self._request_headers({"content-type": "application/json"}),
         )
@@ -190,7 +187,7 @@ class ChatGPTClient:
             "fork_from_shared_post": False,
             "parent_message_id": "client-created-root",
             "model": self.model,
-            "timezone_offset_min": -time.timezone,
+            "timezone_offset_min": time.timezone // 60,
             "history_and_training_disabled": True,
             "conversation_mode": {"kind": "primary_assistant"},
             "system_hints": [],
@@ -201,7 +198,7 @@ class ChatGPTClient:
             body["conversation_id"] = conversation_id
 
         resp = await self._client.post(
-            self._abs("/backend-anon/f/conversation/prepare"),
+            self._abs(f"{self._prefix()}/f/conversation/prepare"),
             content=json.dumps(body).encode("utf-8"),
             headers=self._request_headers({"content-type": "application/json"}),
         )
@@ -232,7 +229,7 @@ class ChatGPTClient:
             "messages": [msg],
             "parent_message_id": "client-created-root",
             "model": self.model,
-            "timezone_offset_min": -time.timezone,
+            "timezone_offset_min": time.timezone // 60,
             "history_and_training_disabled": True,
             "conversation_mode": {"kind": "primary_assistant"},
             "enable_message_followups": True,
@@ -252,6 +249,9 @@ class ChatGPTClient:
 
     async def stream_ask(self, message: str) -> AsyncIterator[StreamDelta]:
         """Send a message and stream the reply as SSE deltas."""
+        if not isinstance(message, str) or not message.strip():
+            raise ValueError("message must be a non-empty string")
+
         if not self.build_id:
             await self.init()
 
@@ -289,7 +289,7 @@ class ChatGPTClient:
         buffer = ""
         async with self._client.stream(
             "POST",
-            self._abs("/backend-anon/f/conversation"),
+            self._abs(f"{self._prefix()}/f/conversation"),
             content=json.dumps(body).encode("utf-8"),
             headers=headers,
         ) as response:
@@ -301,7 +301,7 @@ class ChatGPTClient:
                     events = parse_sse_payload(block)
                     if not events:
                         continue
-                    text, conv_id, msg_id = extract_text(events)
+                    text, conv_id, msg_id = extract_text(events, strip=False)
                     if text:
                         yield StreamDelta(
                             text=text,
@@ -331,9 +331,10 @@ class ChatGPTClient:
 
 
 class ChatGPTSyncClient:
-    """Synchronous wrapper around :class:`ChatGPTClient`."""
+    """Synchronous wrapper around :class:`ChatGPTClient` with a persistent event loop."""
 
     def __init__(self, **kwargs: Any) -> None:
+        self._loop = asyncio.new_event_loop()
         self._async = ChatGPTClient(**kwargs)
 
     def __enter__(self) -> ChatGPTSyncClient:
@@ -343,18 +344,23 @@ class ChatGPTSyncClient:
         self.close()
 
     def close(self) -> None:
-        """Close the underlying session."""
-        import asyncio
-
-        asyncio.run(self._async.close())
+        """Close the underlying session and event loop."""
+        if not self._loop.is_closed():
+            self._loop.run_until_complete(self._async.close())
+            self._loop.close()
 
     def init(self) -> str:
-        import asyncio
+        return self._loop.run_until_complete(self._async.init())
 
-        return asyncio.run(self._async.init())
+    def stream_ask(self, message: str) -> Iterator[StreamDelta]:
+        """Send a message and yield streamed SSE deltas synchronously."""
+        ait = self._async.stream_ask(message).__aiter__()
+        while True:
+            try:
+                yield self._loop.run_until_complete(ait.__anext__())
+            except StopAsyncIteration:
+                break
 
     def ask(self, message: str) -> ChatResult:
         """Send a message and return the full reply."""
-        import asyncio
-
-        return asyncio.run(self._async.ask(message))
+        return self._loop.run_until_complete(self._async.ask(message))

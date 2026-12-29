@@ -31,7 +31,10 @@ def parse_sse_payload(raw: str) -> List[Dict[str, Any]]:
     return events
 
 
-def extract_text(events: List[Dict[str, Any]]) -> Tuple[str, Optional[str], Optional[str]]:
+def extract_text(
+    events: List[Dict[str, Any]],
+    strip: bool = True,
+) -> Tuple[str, Optional[str], Optional[str]]:
     """
     Extract the assistant reply text plus conversation/message ids from SSE events.
 
@@ -90,4 +93,5 @@ def extract_text(events: List[Dict[str, Any]]) -> Tuple[str, Optional[str], Opti
         if isinstance(d.get("v"), str) and d["v"] and not d.get("o") and not d.get("type"):
             text_parts.append(d["v"])
 
-    return "".join(text_parts).strip(), conversation_id, message_id
+    text = "".join(text_parts)
+    return (text.strip() if strip else text), conversation_id, message_id
