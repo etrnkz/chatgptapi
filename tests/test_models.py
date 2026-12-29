@@ -141,7 +141,115 @@ def test_stream_ask_rejects_empty_message():
 def test_auth_reads_key_from_env(monkeypatch):
     from chatgptapi.auth import ChatGPTAuth
 
+    monkeypatch.setenv("CHATGPT_FIREBASE_API_KEY", "runtime-env-key")
     auth = ChatGPTAuth()
-    assert auth.api_key == "" or isinstance(auth.api_key, str)
-    auth2 = ChatGPTAuth(api_key="test-key")
-    assert auth2.api_key == "test-key"
+    assert auth.api_key == "runtime-env-key"
+    auth2 = ChatGPTAuth(api_key="explicit-key")
+    assert auth2.api_key == "explicit-key"
+
+
+def test_parse_sse_payload_handles_crlf():
+    raw = 'event: delta\r\ndata: {"a": 1}\r\n\r\n'
+    events = parse_sse_payload(raw)
+    assert events == [{"a": 1}]
+
+
+def test_extract_text_handles_non_dict_author_and_content():
+    events = [{"v": {"message": {"id": 123, "author": "bad", "content": "bad"}}}]
+    text, conv_id, msg_id = extract_text(events)
+    assert text == ""
+    assert conv_id is None
+    assert msg_id is None
+
+
+def test_solve_pow_rejects_short_config():
+    import pytest
+
+    with pytest.raises(ValueError, match="at least 10"):
+        solve_pow("seed", "0", [1, 2, 3])
+
+
+def test_absorb_cookies_without_spaces():
+    import httpx
+    from chatgptapi import ChatGPTClient
+
+    client = ChatGPTClient(cookies="a=1;b=2")
+    resp = httpx.Response(200, headers=[("set-cookie", "a=9; Path=/"), ("set-cookie", "c=3")])
+    client._absorb_cookies(resp)
+    assert "a=9" in client._cookie_jar
+    assert "b=2" in client._cookie_jar
+    assert "c=3" in client._cookie_jar
+
+
+def test_stream_ask_flushes_trailing_block_and_crlf():
+    import asyncio
+    import httpx
+    from chatgptapi import ChatGPTClient
+
+    captured_body = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/":
+            return httpx.Response(
+                200,
+                text='<html data-build="b1"></html>',
+                headers=[("set-cookie", "oai-did=dev-1; Path=/")],
+            )
+        if request.url.path.endswith("/sentinel/chat-requirements"):
+            return httpx.Response(
+                200,
+                json={"token": "tok", "proofofwork": {"required": True, "seed": "0.1", "difficulty": "f"}},
+            )
+        if request.url.path.endswith("/conversation/prepare"):
+            return httpx.Response(200, json={"status": "ok", "conduit_token": "cond"})
+        if request.url.path.endswith("/f/conversation"):
+            captured_body.update(json.loads(request.content.decode("utf-8")))
+            sse = (
+                'event: delta\r\ndata: {"o":"append","p":"/message/content/parts/0","v":"Hel"}\r\n\r\n'
+                'event: delta\r\ndata: {"o":"append","p":"/message/content/parts/0","v":"lo"}'
+            )
+            return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+        return httpx.Response(404)
+
+    async def _run():
+        async with ChatGPTClient() as client:
+            await client.close()
+            client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            return await client.ask("hi", conversation_id="conv-9", parent_message_id="msg-8")
+
+    result = asyncio.run(_run())
+    assert result.response_text == "Hello"
+    assert result.conversation_id == "conv-9"
+    assert result.parent_message_id == "msg-8"
+    assert captured_body["conversation_id"] == "conv-9"
+    assert captured_body["parent_message_id"] == "msg-8"
+
+
+def test_models_handle_null_and_non_dict_fields():
+    from chatgptapi.models import (
+        ChatRequirement,
+        ConversationsListResponse,
+        Message,
+        MessagePart,
+        StreamDelta,
+        StreamEvent,
+    )
+
+    req = ChatRequirement.from_dict({"token": "t", "turnstile": None, "proofofwork": None})
+    assert req.turnstile_required is False
+    assert req.proof_of_work_seed is None
+
+    ev = StreamEvent.from_raw("event: message\ndata: [1, 2, 3]")
+    assert ev is not None and isinstance(ev.data, dict)
+    assert StreamDelta.from_event(ev) is None
+
+    part = MessagePart.from_dict({"parts": ["hi", {"type": "image"}, 42]})
+    assert part.text_content() == "hi"
+
+    msg = Message.from_dict({"author": {"role": "assistant"}, "content": {"parts": ["yo"]}})
+    assert msg.author_role == "assistant"
+    assert msg.id is None
+
+    lst = ConversationsListResponse.from_dict({"items": [], "limit": 0, "total": 5})
+    assert lst.limit == 0
+    assert lst.total == 5

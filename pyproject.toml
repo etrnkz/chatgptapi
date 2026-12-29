@@ -7,12 +7,12 @@ name = "chatgptapi"
 version = "0.2.0"
 description = "Reverse-engineered Python client for the ChatGPT API (anonymous, no login required)"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.9"
 license = "MIT"
 authors = [
     { name = "Alexus Dev" },
 ]
-keywords = ["chatgpt", "openai", "android-api", "sse", "streaming", "api-client"]
+keywords = ["chatgpt", "openai", "unofficial", "sse", "streaming", "api-client"]
 dependencies = [
     "httpx>=0.24.0",
 ]
@@ -24,7 +24,7 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://chat.openai.com"
+Homepage = "https://chatgpt.com"
 Repository = "https://github.com/etrnkz/chatgptapi"
 Issues = "https://github.com/etrnkz/chatgptapi/issues"
 

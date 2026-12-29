@@ -13,7 +13,6 @@ DEFAULT_USER_AGENT = UA_POOL[0]
 
 DEFAULT_HEADERS = {
     "User-Agent": DEFAULT_USER_AGENT,
-    "Content-Type": "application/json",
     "Origin": "https://chatgpt.com",
     "Referer": "https://chatgpt.com/",
     "sec-ch-ua": '"Chromium";v="140", "Google Chrome";v="140", "Not?A_Brand";v="99"',

@@ -19,8 +19,8 @@ TOKEN_CACHE_FILE = Path.home() / ".chatgpt_token.json"
 class ChatGPTAuth:
     """Handles Firebase Auth login and token caching for ChatGPT Android API."""
 
-    def __init__(self, api_key: str = FIREBASE_API_KEY, cache_file: Path = TOKEN_CACHE_FILE) -> None:
-        self.api_key = api_key
+    def __init__(self, api_key: Optional[str] = None, cache_file: Path = TOKEN_CACHE_FILE) -> None:
+        self.api_key = os.getenv("CHATGPT_FIREBASE_API_KEY", "") if api_key is None else api_key
         self.cache_file = cache_file
 
     def get_cached_token(self) -> Optional[str]:
@@ -69,7 +69,11 @@ class ChatGPTAuth:
             }
             with open(self.cache_file, "w", encoding="utf-8") as f:
                 json.dump(cache_data, f)
-        except Exception:
+            try:
+                os.chmod(self.cache_file, 0o600)
+            except OSError:
+                pass
+        except OSError:
             pass
 
     def sign_in_anonymous(self) -> Optional[str]:

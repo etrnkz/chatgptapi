@@ -19,16 +19,16 @@ Methods:
 - `await init() -> str` — fetch `buildId` and `oai-did` cookie
 - `await get_chat_requirements() -> dict` — fetch sentinel token and PoW challenge
 - `await get_conduit_token(conversation_id=None) -> str` — prepare conversation handshake
-- `async for delta in stream_ask(message)` — yield `StreamDelta` chunks
-- `await ask(message) -> ChatResult` — collect full reply
+- `async for delta in stream_ask(message, conversation_id=None, parent_message_id=None)` — yield `StreamDelta` chunks
+- `await ask(message, conversation_id=None, parent_message_id=None) -> ChatResult` — collect full reply
 - `await close()` — close underlying `httpx.AsyncClient`
 
 ### `ChatGPTSyncClient(**kwargs)` (sync)
 
 Persistent event-loop wrapper over `ChatGPTClient`:
 - `init() -> str`
-- `stream_ask(message) -> Iterator[StreamDelta]`
-- `ask(message) -> ChatResult`
+- `stream_ask(message, conversation_id=None, parent_message_id=None) -> Iterator[StreamDelta]`
+- `ask(message, conversation_id=None, parent_message_id=None) -> ChatResult`
 - `close()`
 
 ## Models

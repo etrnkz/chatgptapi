@@ -18,13 +18,14 @@ class ChatRequirement:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ChatRequirement:
-        pow_obj = data.get("proofofwork") or {}
+        pow_obj = data.get("proofofwork") if isinstance(data.get("proofofwork"), dict) else {}
+        turnstile = data.get("turnstile") if isinstance(data.get("turnstile"), dict) else {}
         return cls(
             token=str(data.get("token") or ""),
-            turnstile_required=bool(data.get("turnstile", {}).get("required", False)),
+            turnstile_required=bool(turnstile.get("required", False)),
             proof_of_work_required=bool(pow_obj.get("required", False)),
-            proof_of_work_seed=str(pow_obj.get("seed") or ""),
-            proof_of_work_difficulty=str(pow_obj.get("difficulty") or ""),
+            proof_of_work_seed=pow_obj.get("seed") if isinstance(pow_obj.get("seed"), str) else None,
+            proof_of_work_difficulty=pow_obj.get("difficulty") if isinstance(pow_obj.get("difficulty"), str) else None,
         )
 
 
@@ -74,7 +75,7 @@ class MessagePart:
         )
 
     def text_content(self) -> str:
-        return "\n".join(self.parts)
+        return "\n".join(p for p in self.parts if isinstance(p, str))
 
 
 @dataclass
@@ -94,13 +95,20 @@ class Message:
         parts_list = parts_data.get("parts") or []
         parts = [MessagePart(content_type=str(parts_data.get("content_type") or "text"), parts=parts_list)]
 
+        author_raw = data.get("author")
+        author_role = (
+            author_raw.get("role")
+            if isinstance(author_raw, dict)
+            else (author_raw if isinstance(author_raw, str) else data.get("role"))
+        )
+
         return cls(
-            id=str(data.get("id") or ""),
+            id=str(data["id"]) if data.get("id") is not None else None,
             role=str(data.get("role") or "user"),
             content=parts,
-            create_time=str(data.get("create_time") or ""),
-            parent_message_id=str(data.get("parent_message_id") or ""),
-            author_role=str(data.get("author") or data.get("role") or ""),
+            create_time=str(data["create_time"]) if data.get("create_time") is not None else None,
+            parent_message_id=str(data["parent_message_id"]) if data.get("parent_message_id") is not None else None,
+            author_role=str(author_role) if author_role is not None else None,
         )
 
     def text_content(self) -> str:
@@ -152,10 +160,13 @@ class ConversationsListResponse:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ConversationsListResponse:
         items_data = data.get("items") or []
+        raw_limit = data.get("limit")
+        raw_total = data.get("total")
         return cls(
             items=[Conversation.from_dict(item) for item in items_data if isinstance(item, dict)],
             offset=int(data.get("offset") or 0),
-            limit=int(data.get("limit") or 28),
+            limit=28 if raw_limit is None else int(raw_limit),
+            total=int(raw_total) if raw_total is not None else None,
         )
 
 
@@ -183,8 +194,9 @@ class StreamEvent:
 
         try:
             import json
-            data = json.loads("\n".join(data_lines))
-        except Exception:
+            parsed = json.loads("\n".join(data_lines))
+            data = parsed if isinstance(parsed, dict) else {"value": parsed}
+        except (ValueError, TypeError):
             data = {"raw": "\n".join(data_lines)}
 
         return cls(event=event_line, data=data)
@@ -217,8 +229,8 @@ class StreamDelta:
                     text = str(parts[0].get("text") or "")
 
             if not text:
-                # Try delta field
-                text = str(data.get("delta") or data.get("content", {}).get("text") or "")
+                content_obj = data.get("content") if isinstance(data.get("content"), dict) else {}
+                text = str(data.get("delta") or content_obj.get("text") or "")
 
             if text:
                 return cls(

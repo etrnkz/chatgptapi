@@ -10,7 +10,7 @@
 </div>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/python-%3E%3D3.8-3776AB?logo=python&logoColor=white" alt="Python 3.8+">
+  <img src="https://img.shields.io/badge/python-%3E%3D3.9-3776AB?logo=python&logoColor=white" alt="Python 3.9+">
   <img src="https://img.shields.io/badge/http-httpx-blue" alt="httpx">
   <img src="https://img.shields.io/badge/typed-dataclasses-lightgrey" alt="Typed">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT">

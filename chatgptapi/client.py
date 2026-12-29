@@ -48,14 +48,11 @@ class ChatGPTClient:
         self.sentinel_token: Optional[str] = None
         self.proof_of_work: Dict[str, Any] = {}
         self.turnstile_dx: Optional[str] = None
+        self._config: Optional[list[Any]] = None
         self._cookie_jar = cookies or ""
 
-        headers = dict(DEFAULT_HEADERS)
-        if access_token:
-            headers["Authorization"] = f"Bearer {access_token}"
-
         self._client = httpx.AsyncClient(
-            headers=headers,
+            headers=dict(DEFAULT_HEADERS),
             timeout=httpx.Timeout(timeout),
             follow_redirects=True,
         )
@@ -91,13 +88,14 @@ class ChatGPTClient:
 
     def _absorb_cookies(self, response: httpx.Response) -> None:
         """Merge Set-Cookie values into the internal cookie jar."""
-        jar = {}
-        for part in (self._cookie_jar or "").split("; "):
+        jar: Dict[str, str] = {}
+        for part in (self._cookie_jar or "").split(";"):
+            part = part.strip()
             if "=" in part:
                 k, v = part.split("=", 1)
-                jar[k.strip()] = v
+                jar[k.strip()] = v.strip()
         for raw in response.headers.get_list("set-cookie"):
-            first = raw.split(";")[0]
+            first = raw.split(";", 1)[0]
             if "=" in first:
                 k, v = first.split("=", 1)
                 jar[k.strip()] = v.strip()
@@ -212,7 +210,12 @@ class ChatGPTClient:
     # step 4/5 — conversation
     # ------------------------------------------------------------------
 
-    def _conversation_body(self, message: str) -> Dict[str, Any]:
+    def _conversation_body(
+        self,
+        message: str,
+        conversation_id: Optional[str] = None,
+        parent_message_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         msg = {
             "id": str(uuid.uuid4()),
             "author": {"role": "user"},
@@ -224,10 +227,10 @@ class ChatGPTClient:
                 "serialization_metadata": {"custom_symbol_offsets": []},
             },
         }
-        return {
+        body: Dict[str, Any] = {
             "action": "next",
             "messages": [msg],
-            "parent_message_id": "client-created-root",
+            "parent_message_id": parent_message_id or "client-created-root",
             "model": self.model,
             "timezone_offset_min": time.timezone // 60,
             "history_and_training_disabled": True,
@@ -246,8 +249,16 @@ class ChatGPTClient:
                 "screen_width": 3440,
             },
         }
+        if conversation_id:
+            body["conversation_id"] = conversation_id
+        return body
 
-    async def stream_ask(self, message: str) -> AsyncIterator[StreamDelta]:
+    async def stream_ask(
+        self,
+        message: str,
+        conversation_id: Optional[str] = None,
+        parent_message_id: Optional[str] = None,
+    ) -> AsyncIterator[StreamDelta]:
         """Send a message and stream the reply as SSE deltas."""
         if not isinstance(message, str) or not message.strip():
             raise ValueError("message must be a non-empty string")
@@ -256,9 +267,13 @@ class ChatGPTClient:
             await self.init()
 
         await self.get_chat_requirements()
-        conduit = await self.get_conduit_token()
+        conduit = await self.get_conduit_token(conversation_id=conversation_id)
 
-        config = getattr(self, "_config", build_config(build_id=self.build_id or "", device_id=self.device_id))
+        config = list(
+            self._config
+            if self._config is not None
+            else build_config(build_id=self.build_id or "", device_id=self.device_id)
+        )
         config[3] = random.random()
         config[9] = round(random.random() * 600) + 1400
 
@@ -284,7 +299,11 @@ class ChatGPTClient:
             }
         )
 
-        body = self._conversation_body(message)
+        body = self._conversation_body(
+            message,
+            conversation_id=conversation_id,
+            parent_message_id=parent_message_id,
+        )
 
         buffer = ""
         async with self._client.stream(
@@ -295,7 +314,7 @@ class ChatGPTClient:
         ) as response:
             response.raise_for_status()
             async for chunk in response.aiter_text():
-                buffer += chunk
+                buffer += chunk.replace("\r\n", "\n").replace("\r", "\n")
                 while "\n\n" in buffer:
                     block, buffer = buffer.split("\n\n", 1)
                     events = parse_sse_payload(block)
@@ -306,16 +325,37 @@ class ChatGPTClient:
                         yield StreamDelta(
                             text=text,
                             message_id=msg_id,
+                            parent_message_id=parent_message_id,
+                            conversation_id=conv_id,
+                        )
+            if buffer.strip():
+                events = parse_sse_payload(buffer)
+                if events:
+                    text, conv_id, msg_id = extract_text(events, strip=False)
+                    if text:
+                        yield StreamDelta(
+                            text=text,
+                            message_id=msg_id,
+                            parent_message_id=parent_message_id,
                             conversation_id=conv_id,
                         )
 
-    async def ask(self, message: str) -> ChatResult:
+    async def ask(
+        self,
+        message: str,
+        conversation_id: Optional[str] = None,
+        parent_message_id: Optional[str] = None,
+    ) -> ChatResult:
         """Send a message and return the full reply."""
         full = ""
-        conv_id: Optional[str] = None
+        conv_id: Optional[str] = conversation_id
         msg_id: Optional[str] = None
 
-        async for delta in self.stream_ask(message):
+        async for delta in self.stream_ask(
+            message,
+            conversation_id=conversation_id,
+            parent_message_id=parent_message_id,
+        ):
             full += delta.text
             if delta.conversation_id:
                 conv_id = delta.conversation_id
@@ -326,6 +366,7 @@ class ChatGPTClient:
             response_text=full.strip(),
             message_id=msg_id,
             conversation_id=conv_id,
+            parent_message_id=parent_message_id,
             model=self.model,
         )
 
@@ -352,15 +393,35 @@ class ChatGPTSyncClient:
     def init(self) -> str:
         return self._loop.run_until_complete(self._async.init())
 
-    def stream_ask(self, message: str) -> Iterator[StreamDelta]:
+    def stream_ask(
+        self,
+        message: str,
+        conversation_id: Optional[str] = None,
+        parent_message_id: Optional[str] = None,
+    ) -> Iterator[StreamDelta]:
         """Send a message and yield streamed SSE deltas synchronously."""
-        ait = self._async.stream_ask(message).__aiter__()
+        ait = self._async.stream_ask(
+            message,
+            conversation_id=conversation_id,
+            parent_message_id=parent_message_id,
+        ).__aiter__()
         while True:
             try:
                 yield self._loop.run_until_complete(ait.__anext__())
             except StopAsyncIteration:
                 break
 
-    def ask(self, message: str) -> ChatResult:
+    def ask(
+        self,
+        message: str,
+        conversation_id: Optional[str] = None,
+        parent_message_id: Optional[str] = None,
+    ) -> ChatResult:
         """Send a message and return the full reply."""
-        return self._loop.run_until_complete(self._async.ask(message))
+        return self._loop.run_until_complete(
+            self._async.ask(
+                message,
+                conversation_id=conversation_id,
+                parent_message_id=parent_message_id,
+            )
+        )

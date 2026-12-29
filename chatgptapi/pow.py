@@ -92,6 +92,8 @@ def solve_pow(
     """
     if not difficulty:
         raise ValueError("Invalid empty difficulty")
+    if len(config) < 10:
+        raise ValueError("config must contain at least 10 elements")
 
     t0 = time.time()
     working = list(config)
