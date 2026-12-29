@@ -61,6 +61,7 @@ class ChatGPTAuth:
     def _save_token(self, id_token: str, refresh_token: Optional[str] = None) -> None:
         """Persist token to disk cache."""
         try:
+            self.cache_file.parent.mkdir(parents=True, exist_ok=True)
             cache_data = {
                 "id_token": id_token,
                 "refresh_token": refresh_token,
@@ -118,6 +119,9 @@ class ChatGPTAuth:
         token = self.get_cached_token()
         if token:
             return token
+
+        if not self.api_key:
+            raise RuntimeError("Missing CHATGPT_FIREBASE_API_KEY environment variable")
 
         token = self.sign_in_anonymous()
         if token:

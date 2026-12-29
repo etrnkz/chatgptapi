@@ -150,8 +150,8 @@ class Conversation:
         if isinstance(mapping, dict):
             for node_id, node_data in mapping.items():
                 if isinstance(node_data, dict):
-                    msg_data = node_data.get("message") or {}
-                    if msg_data:
+                    msg_data = node_data.get("message")
+                    if isinstance(msg_data, dict) and msg_data:
                         messages.append(Message.from_dict(msg_data))
 
         return cls(
@@ -208,12 +208,16 @@ class StreamEvent:
         if not data_lines:
             return None
 
+        joined = "\n".join(data_lines)
+        if joined.strip() == "[DONE]":
+            return None
+
         try:
             import json
-            parsed = json.loads("\n".join(data_lines))
+            parsed = json.loads(joined)
             data = parsed if isinstance(parsed, dict) else {"value": parsed}
         except (ValueError, TypeError):
-            data = {"raw": "\n".join(data_lines)}
+            data = {"raw": joined}
 
         return cls(event=event_line, data=data)
 
@@ -230,7 +234,7 @@ class StreamDelta:
 
     @classmethod
     def from_event(cls, event: StreamEvent) -> Optional[StreamDelta]:
-        data = event.data
+        data = event.data if isinstance(event.data, dict) else {}
 
         if event.event == "message":
             raw_msg = data.get("message")
@@ -244,12 +248,17 @@ class StreamDelta:
             if parts:
                 if isinstance(parts[0], str):
                     text = parts[0]
-                elif isinstance(parts[0], dict):
-                    text = str(parts[0].get("text") or "")
+                elif isinstance(parts[0], dict) and isinstance(parts[0].get("text"), str):
+                    text = parts[0]["text"]
 
             if not text:
+                delta_val = data.get("delta")
                 content_obj = data.get("content") if isinstance(data.get("content"), dict) else {}
-                text = str(data.get("delta") or content_obj.get("text") or "")
+                content_text = content_obj.get("text")
+                if isinstance(delta_val, str):
+                    text = delta_val
+                elif isinstance(content_text, str):
+                    text = content_text
 
             if text:
                 return cls(

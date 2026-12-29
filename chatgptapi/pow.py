@@ -24,6 +24,9 @@ PREFIX_POW = "gAAAAAB"
 # Prefix used for the raw sentinel config payload.
 PREFIX_VM = "gAAAAAC"
 
+_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_MONTHS = ("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
 _UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
@@ -52,9 +55,11 @@ def build_config(
 ) -> List[Any]:
     """Build the 18-element sentinel config array used by the client."""
     now = time.time()
+    lt = time.localtime(now)
+    date_str = f"{_DAYS[lt.tm_wday]} {_MONTHS[lt.tm_mon]} {lt.tm_mday:02d} {lt.tm_year}"
     return [
         4880,
-        time.strftime("%a %b %d %Y", time.localtime(now)),  # JS toDateString()
+        date_str,  # locale-independent JS toDateString()
         4294705152,
         nonce if nonce is not None else random.random(),
         user_agent,
@@ -95,8 +100,8 @@ def solve_pow(
         raise ValueError(f"Invalid seed: expected str, got {type(seed).__name__}")
     if not isinstance(difficulty, str) or not re.fullmatch(r"[0-9a-f]{1,8}", difficulty):
         raise ValueError(f"Invalid difficulty: {difficulty!r}")
-    if len(config) < 10:
-        raise ValueError("config must contain at least 10 elements")
+    if not isinstance(config, (list, tuple)) or len(config) < 10:
+        raise ValueError("config must be a list or tuple with at least 10 elements")
 
     t0 = time.time()
     working = list(config)

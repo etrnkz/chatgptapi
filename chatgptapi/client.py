@@ -54,7 +54,11 @@ class ChatGPTClient:
         self._cookie_jar = cookies or ""
 
         self._client = httpx.AsyncClient(
-            headers=dict(DEFAULT_HEADERS),
+            headers={
+                **DEFAULT_HEADERS,
+                "Origin": self.base_url,
+                "Referer": f"{self.base_url}/",
+            },
             timeout=httpx.Timeout(timeout),
             follow_redirects=True,
             transport=transport,
@@ -143,17 +147,11 @@ class ChatGPTClient:
         if m:
             self.build_id = m.group(1)
 
-        # oai-did must come from the Set-Cookie header: the HTML body also contains
-        # the literal "oai-did=" inside inlined JS, which corrupts a naive regex.
-        for raw in resp.headers.get_list("set-cookie"):
-            cm = re.match(r"\s*oai-did=([^;]+)", raw)
-            if cm:
-                self.device_id = cm.group(1)
-                break
-        else:
-            cm = re.search(r"(?:^|;\s*)oai-did=([^;]+)", self._cookie_jar)
-            if cm:
-                self.device_id = cm.group(1)
+        # oai-did must come from the absorbed cookie jar (last Set-Cookie wins):
+        # the HTML body also contains the literal "oai-did=" inside inlined JS.
+        cm = re.search(r"(?:^|;\s*)oai-did=([^;]+)", self._cookie_jar)
+        if cm:
+            self.device_id = cm.group(1)
 
         self._initialized = True
         return self.build_id or ""
@@ -174,7 +172,12 @@ class ChatGPTClient:
         )
         resp.raise_for_status()
         self._absorb_cookies(resp)
-        data = resp.json()
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise RuntimeError(
+                f"Sentinel returned non-JSON ({resp.headers.get('content-type', 'unknown')})"
+            ) from exc
         if not isinstance(data, dict):
             raise RuntimeError(f"Unexpected sentinel response: {type(data).__name__}")
 
@@ -213,10 +216,16 @@ class ChatGPTClient:
             headers=self._request_headers({"content-type": "application/json"}),
         )
         resp.raise_for_status()
-        data = resp.json()
-        if not isinstance(data, dict) or data.get("status") != "ok" or not data.get("conduit_token"):
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise RuntimeError(
+                f"Conduit returned non-JSON ({resp.headers.get('content-type', 'unknown')})"
+            ) from exc
+        conduit_token = data.get("conduit_token") if isinstance(data, dict) else None
+        if not isinstance(data, dict) or data.get("status") != "ok" or not isinstance(conduit_token, str) or not conduit_token:
             raise RuntimeError(f"Conduit token failed: {data}")
-        return data["conduit_token"]
+        return conduit_token
 
     # ------------------------------------------------------------------
     # step 4/5 — conversation
@@ -327,6 +336,11 @@ class ChatGPTClient:
             headers=headers,
         ) as response:
             response.raise_for_status()
+            ctype = response.headers.get("content-type", "")
+            if ctype and "text/html" in ctype.lower():
+                raise RuntimeError(f"Conversation returned HTML ({ctype}) instead of SSE")
+            last_conv_id: Optional[str] = conversation_id
+            last_msg_id: Optional[str] = None
             async for chunk in response.aiter_text():
                 if pending_cr:
                     chunk = "\r" + chunk
@@ -341,12 +355,16 @@ class ChatGPTClient:
                     if not events:
                         continue
                     text, conv_id, msg_id = extract_text(events, strip=False)
+                    if conv_id:
+                        last_conv_id = conv_id
+                    if msg_id:
+                        last_msg_id = msg_id
                     if text:
                         yield StreamDelta(
                             text=text,
-                            message_id=msg_id,
+                            message_id=last_msg_id,
                             parent_message_id=parent_message_id,
-                            conversation_id=conv_id,
+                            conversation_id=last_conv_id,
                         )
             if pending_cr:
                 buffer += "\n"
@@ -354,12 +372,16 @@ class ChatGPTClient:
                 events = parse_sse_payload(buffer)
                 if events:
                     text, conv_id, msg_id = extract_text(events, strip=False)
+                    if conv_id:
+                        last_conv_id = conv_id
+                    if msg_id:
+                        last_msg_id = msg_id
                     if text:
                         yield StreamDelta(
                             text=text,
-                            message_id=msg_id,
+                            message_id=last_msg_id,
                             parent_message_id=parent_message_id,
-                            conversation_id=conv_id,
+                            conversation_id=last_conv_id,
                         )
 
     async def ask(
@@ -434,7 +456,8 @@ class ChatGPTSyncClient:
                 except StopAsyncIteration:
                     break
         finally:
-            self._loop.run_until_complete(ait.aclose())
+            if not self._loop.is_closed():
+                self._loop.run_until_complete(ait.aclose())
 
     def ask(
         self,

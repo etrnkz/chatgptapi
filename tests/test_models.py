@@ -360,3 +360,84 @@ def test_round3_guards():
                 await c.get_conduit_token()
 
     asyncio.run(_run())
+
+
+def test_round4_guards():
+    import asyncio
+    import httpx
+    import pytest
+    from chatgptapi import ChatGPTClient
+    from chatgptapi.auth import ChatGPTAuth
+    from chatgptapi.models import Conversation, StreamDelta, StreamEvent
+
+    # Conversation skips non-dict message values
+    conv = Conversation.from_dict({"mapping": {"a": {"message": "boom"}, "b": {"message": {"id": "m1"}}}})
+    assert len(conv.messages) == 1 and conv.messages[0].id == "m1"
+
+    # StreamEvent skips [DONE]; StreamDelta handles None data and non-str delta
+    assert StreamEvent.from_raw("event: done\ndata: [DONE]") is None
+    assert StreamDelta.from_event(StreamEvent("message", None)) is None
+    assert StreamDelta.from_event(StreamEvent("message", {"delta": {"bad": 1}})) is None
+
+    # extract_text ignores user message id
+    text, conv_id, msg_id = extract_text([
+        {"conversation_id": "c1", "v": {"message": {"id": "user-1", "author": {"role": "user"}, "content": {"parts": ["hi"]}}}},
+        {"o": "append", "p": "/message/content/parts/0", "v": "Hello"},
+    ])
+    assert (text, conv_id, msg_id) == ("Hello", "c1", None)
+
+    # solve_pow rejects non-list config
+    for bad_cfg in (None, "0123456789"):
+        with pytest.raises(ValueError, match="list or tuple"):
+            solve_pow("0.1", "f", bad_cfg)
+
+    # auth fails fast when api key is empty
+    with pytest.raises(RuntimeError, match="CHATGPT_FIREBASE_API_KEY"):
+        ChatGPTAuth(api_key="", cache_file="missing_round4_cache.json").ensure_token()
+
+    # Client guards: HTML 200 on sentinel/conduit/conversation + non-str conduit_token + duplicate oai-did
+    def html_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/":
+            return httpx.Response(
+                200,
+                text='<html data-build="b1"></html>',
+                headers=[("set-cookie", "oai-did=FIRST; Path=/"), ("set-cookie", "oai-did=SECOND; Path=/")],
+            )
+        if req.url.path.endswith("/sentinel/chat-requirements"):
+            return httpx.Response(200, text="<html>challenge</html>", headers={"content-type": "text/html"})
+        if req.url.path.endswith("/conversation/prepare"):
+            return httpx.Response(200, json={"status": "ok", "conduit_token": 12345})
+        return httpx.Response(200, text="<html>blocked</html>", headers={"content-type": "text/html"})
+
+    async def _run():
+        async with ChatGPTClient(base_url="https://proxy.example.com", transport=httpx.MockTransport(html_handler)) as c:
+            assert c._client.headers["origin"] == "https://proxy.example.com"
+            await c.init()
+            assert c.device_id == "SECOND"
+            with pytest.raises(RuntimeError, match="non-JSON"):
+                await c.get_chat_requirements()
+            with pytest.raises(RuntimeError, match="Conduit token failed"):
+                await c.get_conduit_token()
+
+    asyncio.run(_run())
+
+    # Metadata-only SSE block preserves conversation_id and assistant message_id
+    def meta_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/":
+            return httpx.Response(200, text='<html data-build="b1"></html>')
+        if req.url.path.endswith("/sentinel/chat-requirements"):
+            return httpx.Response(200, json={"token": "t", "proofofwork": {"required": False}})
+        if req.url.path.endswith("/conversation/prepare"):
+            return httpx.Response(200, json={"status": "ok", "conduit_token": "tok"})
+        sse = (
+            'data: {"v":{"conversation_id":"c9","message":{"id":"a9","author":{"role":"assistant"},"content":{"parts":[]}}}}\n\n'
+            'data: {"o":"append","p":"/message/content/parts/0","v":"Yo"}\n\n'
+        )
+        return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+
+    async def _run_meta():
+        async with ChatGPTClient(transport=httpx.MockTransport(meta_handler)) as c:
+            return await c.ask("hi")
+
+    res = asyncio.run(_run_meta())
+    assert (res.response_text, res.conversation_id, res.message_id) == ("Yo", "c9", "a9")

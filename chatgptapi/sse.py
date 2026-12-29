@@ -62,17 +62,18 @@ def extract_text(
                 conversation_id = v["conversation_id"]
             msg = v.get("message")
             if isinstance(msg, dict):
-                if isinstance(msg.get("id"), str):
-                    message_id = msg["id"]
                 author = msg.get("author")
                 content = msg.get("content")
                 role = author.get("role") if isinstance(author, dict) else None
                 parts = content.get("parts") if isinstance(content, dict) else None
-                if role == "assistant" and d.get("o") in (None, "add") and not d.get("p"):
-                    chunk = _parts_text(parts)
-                    if chunk:
-                        text_parts.append(chunk)
-                        continue
+                if role == "assistant":
+                    if isinstance(msg.get("id"), str):
+                        message_id = msg["id"]
+                    if d.get("o") in (None, "add") and not d.get("p"):
+                        chunk = _parts_text(parts)
+                        if chunk:
+                            text_parts.append(chunk)
+                            continue
 
         # 2. streaming append
         if d.get("o") == "append" and d.get("p") == "/message/content/parts/0" and isinstance(v, str):
